@@ -1,117 +1,104 @@
 import { normaliserNom } from '../parser/dataLoader.js';
 
+
+// Fonctions internes
+
+
+function memeNom(a, b) {
+  const na = normaliserNom(a);
+  const nb = normaliserNom(b);
+  if (!na || !nb) return false;
+  return na === nb || na.split(' ').pop() === nb.split(' ').pop();
+}
+
+function semainesCommunes(a, b) {
+  return a.semaineDebut <= b.semaineFin && b.semaineDebut <= a.semaineFin;
+}
+
+function plageCommune(a, b) {
+  return `S${Math.max(a.semaineDebut, b.semaineDebut)}–S${Math.min(a.semaineFin, b.semaineFin)}`;
+}
+
+function toutesLesPeriodes(map) {
+  return [...map.values()].flat();
+}
+
+function creneauA(periode, jour, slot) {
+  return periode.creneauxOccupes().find(c => c.jour === jour && c.slot === slot);
+}
+
 /**
- * Moteur de vérification et de requêtes sur les plannings ADOM.
- *
- * Reçoit les Maps chargées par dataLoader et expose toutes les
- * fonctions de vérification (UC4–UC10).
+ * Retourne la période valable pour une semaine, ou null si aucune ne la couvre.
  */
-
-// UC4 — Vérification de cohérence (Dom ↔ Interv)
-
-
-/**
- * Vérifie que chaque créneau du planning d'un domicilié est confirmé
- * dans le planning de l'intervenant correspondant, et vice-versa.
- *
- * @param {Map<string, any[]>} domicilies
- * @param {Map<string, any[]>} intervenants
- * @returns {Array<{type: string, domicilie: string, intervenant: string, jour: string, heure: string, message: string}>}
- */
-export function verifierCoherence(domicilies, intervenants) {
-  const erreurs = [];
-
-  for (const [, periodesDom] of domicilies) {
-    for (const dom of periodesDom) {
-      for (const creneau of dom.creneaux) {
-        // Le créneau du domicilié dit : "TypeService (NomIntervenant)"
-        // → chercher NomIntervenant dans les intervenants
-        if (!creneau.personne) continue;
-
-        const cleInterv = normaliserNom(creneau.personne);
-        let intervTrouve = false;
-
-        for (const [cleI, periodesInt] of intervenants) {
-          if (!cleI.includes(cleInterv) && !cleInterv.includes(cleI)) continue;
-
-          // Trouver la période qui couvre les semaines du domicilié
-          const interv = periodesInt.find(
-              p => p.semaineDebut <= dom.semaineFin && p.semaineFin >= dom.semaineDebut
-          ) || periodesInt[0];
-
-          // Vérifier que l'intervenant a bien ce domicilié sur ce créneau-là
-          const confirme = interv.creneaux.some(ci =>
-              ci.jour === creneau.jour &&
-              ci.slot === creneau.slot &&
-              normaliserNom(ci.service).includes(normaliserNom(dom.nom).split(' ').pop())
-          );
-
-          if (confirme) {
-            intervTrouve = true;
-          } else {
-            erreurs.push({
-              type:         'INCOHÉRENCE_DOM→INT',
-              domicilie:    dom.nom,
-              intervenant:  creneau.personne,
-              jour:         creneau.jour,
-              heure:        creneau.heure,
-              message:      `${dom.nom} déclare "${creneau.valeur}" ${creneau.jour} ${creneau.heure}, mais non confirmé dans le planning de ${creneau.personne}`,
-            });
-          }
-          intervTrouve = true;
-          break;
-        }
-
-        if (!intervTrouve) {
-          erreurs.push({
-            type:        'INTERVENANT_INTROUVABLE',
-            domicilie:   dom.nom,
-            intervenant: creneau.personne,
-            jour:        creneau.jour,
-            heure:       creneau.heure,
-            message:     `Intervenant "${creneau.personne}" cité chez ${dom.nom} mais aucun fichier .pla ne lui correspond`,
-          });
-        }
-      }
-    }
-  }
-
-  return erreurs;
+export function periodePourSemaine(periodes, semaine) {
+  return periodes.find(p => p.semaineDebut <= semaine && semaine <= p.semaineFin) ?? null;
 }
 
 
-// UC5 — Conflits d'un intervenant (double affectation simultanée)
+// SPEC3 — Détection des conflits
 
 
 /**
- * Détecte les créneaux où un intervenant est affecté à deux domiciliés en même temps.
- *
- * @param {Map<string, any[]>} intervenants
- * @returns {Array<{intervenant: string, jour: string, heure: string, domicilies: string[]}>}
+ * Règles :
+ *   R1  INCOHERENCE_DOM_INT : le domicilié cite un intervenant, l'intervenant ne cite pas ce domicilié
+ *   R2  INCOHERENCE_INT_DOM : l'intervenant cite un domicilié, le domicilié ne cite pas cet intervenant
+ *   R3  DOUBLE_AFFECTATION_INTERVENANT : un intervenant chez deux domiciliés au même moment
+ *   R4  DOUBLE_AFFECTATION_DOMICILE : un domicilié attendu par deux intervenants au même moment
+ *   R5  PERSONNE_INTROUVABLE : une personne citée n'a pas de planning
  */
-export function detecterConflitsIntervenants(intervenants) {
-  const conflits = [];
+export function detecterConflits(domicilies, intervenants) {
+  const listeDom = toutesLesPeriodes(domicilies);
+  const listeInt = toutesLesPeriodes(intervenants);
 
-  for (const [, periodes] of intervenants) {
-    for (const interv of periodes) {
-      // Grouper créneaux par (jour, slot)
-      const index = {};
-      for (const c of interv.creneaux) {
-        const cle = `${c.jour}|${c.slot}`;
-        if (!index[cle]) index[cle] = [];
-        index[cle].push(c);
+  return [
+    ...verifierCoherence(listeDom, listeInt, 'INCOHERENCE_DOM_INT', c => c.personne, c => c.service),
+    ...verifierCoherence(listeInt, listeDom, 'INCOHERENCE_INT_DOM', c => c.service,  c => c.personne),
+    ...doublesAffectations(listeDom, 'DOUBLE_AFFECTATION_INTERVENANT', c => c.personne),
+    ...doublesAffectations(listeInt, 'DOUBLE_AFFECTATION_DOMICILE',    c => c.service),
+  ];
+}
+
+function verifierCoherence(sources, cibles, regle, nomCite, nomEnRetour) {
+  const conflits = [];
+  const dejaSignales = new Set();
+
+  for (const source of sources) {
+    for (const c of source.creneauxOccupes()) {
+      const cite = nomCite(c);
+      if (!cite) continue;
+
+      const periodesCite = cibles.filter(p => memeNom(p.nom, cite));
+
+      if (periodesCite.length === 0) {
+        const cle = `${source.nom}|${normaliserNom(cite)}`;
+        if (dejaSignales.has(cle)) continue;
+        dejaSignales.add(cle);
+        conflits.push({
+          regle:     'PERSONNE_INTROUVABLE',
+          jour:      c.jour,
+          heure:     c.heure,
+          semaines:  null,
+          personnes: [source.nom, cite],
+          message:   `"${cite}" est cité dans le planning de ${source.nom} (ex: ${c.jour} ${c.heure}) mais n'a aucun planning`,
+        });
+        continue;
       }
-      for (const [cle, liste] of Object.entries(index)) {
-        if (liste.length > 1) {
-          const [jour] = cle.split('|');
-          conflits.push({
-            intervenant: interv.nom,
-            metier:      interv.metier,
-            jour,
-            heure:       liste[0].heure,
-            domicilies:  liste.map(c => c.service),
-          });
-        }
+
+      for (const cible of periodesCite) {
+        if (!semainesCommunes(source, cible)) continue;
+
+        const enFace = creneauA(cible, c.jour, c.slot);
+        if (enFace && memeNom(nomEnRetour(enFace), source.nom)) continue;
+
+        conflits.push({
+          regle,
+          jour:      c.jour,
+          heure:     c.heure,
+          semaines:  plageCommune(source, cible),
+          personnes: [source.nom, cible.nom],
+          message:   `${source.nom} indique "${c.valeur}" le ${c.jour} à ${c.heure}, `
+              + `mais le planning de ${cible.nom} indique "${enFace ? enFace.valeur : 'vide'}"`,
+        });
       }
     }
   }
@@ -119,43 +106,34 @@ export function detecterConflitsIntervenants(intervenants) {
   return conflits;
 }
 
-
-// UC6 — Conflits d'un domicilié (deux intervenants simultanés)
-
-
-/**
- * Détecte les créneaux où un domicilié a deux intervenants au même moment.
- *
- * @param {Map<string, any[]>} domicilies
- * @returns {Array<{domicilie: string, jour: string, heure: string, intervenants: string[]}>}
- */
-export function detecterConflitsDomicilies(domicilies) {
+function doublesAffectations(periodes, regle, nomCite) {
   const conflits = [];
 
-  for (const [, periodes] of domicilies) {
-    for (const dom of periodes) {
-      const index = {};
-      for (const c of dom.creneaux) {
-        const cle = `${c.jour}|${c.slot}`;
-        if (!index[cle]) index[cle] = [];
-        index[cle].push(c);
-      }
-      for (const [cle, liste] of Object.entries(index)) {
-        if (liste.length > 1) {
-          const [jour] = cle.split('|');
-          conflits.push({
-            domicilie:   dom.nom,
-            jour,
-            heure:       liste[0].heure,
-            intervenants: liste.map(c => c.valeur),
-          });
-        }
+  for (let i = 0; i < periodes.length; i++) {
+    for (let j = i + 1; j < periodes.length; j++) {
+      const a = periodes[i];
+      const b = periodes[j];
+      if (memeNom(a.nom, b.nom) || !semainesCommunes(a, b)) continue;
+
+      for (const ca of a.creneauxOccupes()) {
+        const cb = creneauA(b, ca.jour, ca.slot);
+        if (!cb || !nomCite(ca) || !memeNom(nomCite(ca), nomCite(cb))) continue;
+
+        conflits.push({
+          regle,
+          jour:      ca.jour,
+          heure:     ca.heure,
+          semaines:  plageCommune(a, b),
+          personnes: [nomCite(ca), a.nom, b.nom],
+          message:   `${nomCite(ca)} est prévu au même moment (${ca.jour} ${ca.heure}) chez ${a.nom} et chez ${b.nom}`,
+        });
       }
     }
   }
 
   return conflits;
 }
+
 
 
 // UC7 / UC8 — Statistiques
@@ -177,10 +155,10 @@ export function statsIntervenant(periodes) {
     volumeTotal += vol;
     parPeriode.push({
       semaines: `S${interv.semaineDebut}–S${interv.semaineFin}`,
-      creneaux: interv.creneaux.length,
+      creneaux: interv.creneauxOccupes().length,
       heures:   vol,
     });
-    for (const c of interv.creneaux) {
+    for (const c of interv.creneauxOccupes()) {
       const nom = c.service;
       if (!parDomicilie[nom]) parDomicilie[nom] = 0;
       parDomicilie[nom] += 0.5;
@@ -191,26 +169,35 @@ export function statsIntervenant(periodes) {
 }
 
 /**
- * Calcule les statistiques d'un domicilié :
- * nombre d'interventions par type de service.
- *
- * @param {any[]} periodes - tableau de Domicilie pour ce nom
- * @returns {{ totalCreneaux: number, parService: Object, parIntervenant: Object }}
+ * SPEC4 — Statistiques d'un domicile pour une semaine.
+ * @param {Domicilie} dom - la période valable pour la semaine (voir periodePourSemaine)
  */
-export function statsDomicilie(periodes) {
-  const parService    = {};
-  const parIntervenant = {};
-  let totalCreneaux   = 0;
+export function statsDomicilie(dom) {
+  const interventions = dom.interventions();
+  const jours = [...new Set(dom.creneaux.map(c => c.jour))];
 
-  for (const dom of periodes) {
-    totalCreneaux += dom.creneaux.length;
-    for (const c of dom.creneaux) {
-      parService[c.service] = (parService[c.service] || 0) + 1;
-      if (c.personne) {
-        parIntervenant[c.personne] = (parIntervenant[c.personne] || 0) + 1;
-      }
+  const parJour = jours.map(jour => {
+    const duJour = interventions.filter(i => i.jour === jour);
+
+    const parIntervenant = {};
+    for (const i of duJour) {
+      const nom = i.personne ?? i.service;
+      parIntervenant[nom] = (parIntervenant[nom] || 0) + 1;
     }
-  }
 
-  return { totalCreneaux, parService, parIntervenant };
+    const intervenants = Object.keys(parIntervenant);
+    return {
+      jour,
+      nbInterventions: duJour.length,
+      nbIntervenants:  intervenants.length,
+      intervenants,
+      parIntervenant,
+    };
+  });
+
+  return {
+    domicilie:          dom.nom,
+    totalInterventions: interventions.length,
+    parJour,
+  };
 }

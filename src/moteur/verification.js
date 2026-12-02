@@ -103,7 +103,7 @@ export function detecterConflitsIntervenants(intervenants) {
       }
       for (const [cle, liste] of Object.entries(index)) {
         if (liste.length > 1) {
-          const [jour, slot] = cle.split('|');
+          const [jour] = cle.split('|');
           conflits.push({
             intervenant: interv.nom,
             metier:      interv.metier,

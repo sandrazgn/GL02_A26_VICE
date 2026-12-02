@@ -16,12 +16,19 @@ export class Creneau {
     this.jour   = jour;
     this.slot   = slot;
     this.heure  = Creneau.slotVersHeure(slot);
-    this.valeur = valeur;
+    this.valeur = (valeur ?? '').trim();
+    // Une case est vide si elle contient "vide" (format PlanInfo) ou rien du tout
+    this.vide = this.valeur === '' || this.valeur.toLowerCase() === 'vide';
+    if (this.vide) {
+      this.service  = null;
+      this.personne = null;
+      return;
+    }
     // Décomposer "TypeService (Personne)" ou "Nom (Adresse)"
-    const match = valeur.match(/^(.+?)\s*\((.+)\)$/);
+    const match = this.valeur.match(/^(.+?)\s*\((.+)\)$/);
     if (match) {
-      this.service  = match[1].trim();  // ex: "Infirmière" ou "M. Alberti"
-      this.personne = match[2].trim();  // ex: "C. Gross"  ou "55 bis, rue Pinel..."
+      this.service  = match[1].trim();
+      this.personne = match[2].trim();
     } else {
       this.service  = valeur.trim();
       this.personne = null;

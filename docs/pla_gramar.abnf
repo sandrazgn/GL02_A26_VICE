@@ -1,0 +1,14 @@
+fichier-pla = entête CRLF semaine CRLF planning
+entête = “###” SP nom SP “--” SP (adresse / profession)
+nom = (1*(ALPHA) “.” carac) / (1*(ALPHA))
+profession = carac
+adresse = 1*(DIGIT) [SP “bis”] “,” SP carac SP carac “,” SP 5(DIGIT) SP carac
+semaine = 6(jour “;”) jour
+jour = 1*(ALPHA)
+planning = 47(ligne_créneau CRLF) ligne_créneau
+ligne_créneau = 7(créneau “;”)
+créneau = vide / planning-bénéficiaire / planning-intervenant
+vide = “vide”
+planning-bénéficiaire = profession [SP] “(“ nom “)”
+planning-intervenant = nom SP “(“ adresse “)”
+carac = 1*(ALPHA / SP)

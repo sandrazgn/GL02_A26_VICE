@@ -6,10 +6,10 @@ const SBL = {
   eof: undefined, // end of file
 };
 
-const NOM_REGEX = /^[\p{L}\d]+(?:\.? [\p{L}\d ]+)?$/u;
-const PROFESSION_REGEX = /^[\p{L} ]+$/u;
-const ADRESSE_REGEX = /^\d+(?: bis)?,\s*[\p{L} ]+,\s*\d{5}\s+[\p{L} ]+$/u;
-const JOUR_REGEX = /^[\p{L}]+$/u;
+export const NOM_REGEX = /^[\p{L}\d]+(?:\.? [\p{L}\d ]+)?$/u;
+export const PROFESSION_REGEX = /^[\p{L} ]+$/u;
+export const ADRESSE_REGEX = /^\d+(?: bis)?,\s*[\p{L} ]+,\s*\d{5}\s+[\p{L} ]+$/u;
+export const JOUR_REGEX = /^[\p{L}]+$/u;
 const CRENEAU_REGEX = /^([^()]+?)\s*\(([^()]+)\)$/;
 
 const SEPARATOR = /(\r\n|\n|;|### | -- )/;

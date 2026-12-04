@@ -62,12 +62,7 @@ function newScanner(tokens, lineIndexes, { showParsedSymbols = false } = {}) {
 
     const error = { line, column, value: tokens[index-1], msg, tokenLine: `${JSON.stringify(lineSlice)}` };
 
-    console.log("Parsing Error !", error)
-    // const formatted = `Parsing Error ! on line ${line}, column ${column}, value ${tokens[index]}\n`
-    //   + `${lineSlice}\n`
-    //   + `msg : ${msg}`;
     errors.push(error);
-    // console.log(formatted);
   }
 
   function check(s) {

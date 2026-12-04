@@ -46,6 +46,20 @@ export function parseCellule(s) {
   return { type: "invalid", raw: s };
 }
 
+/**
+ * Text of one cell, inverse of `parseCellule`.
+ * @param {Creneau} c
+ * @returns {string}
+ */
+export function celluleToString(c) {
+  switch (c.type) {
+    case "vide": return "vide";
+    case "beneficiaire": return `${c.profession} (${c.nom})`;
+    case "intervenant": return `${c.nom} (${c.adresse})`;
+    default: return c.raw ?? "";
+  }
+}
+
 const ok = (re, v) => typeof v === "string" && re.test(v);
 
 /**

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import pla, { parse } from "../src/io/pla.js";
+import pla, { parse, write } from "../src/io/pla.js";
 import { PlaObject } from "../src/io/PlaObject.js";
 import fs from "fs/promises";
 
@@ -37,3 +37,17 @@ await test("validate rejects invalid objects", () => {
   assert.equal(r.valid, false);
   assert.equal(r.errors.length, 3);
 });
+
+for (const file of [
+  "data/data_SujetA/planningDom/S20_Dom_Alberti.pla",
+  "data/data_SujetA/planningInterv/S20_Int_Gross.pla",
+]) {
+  await test(`write is the inverse of parse: ${file}`, async () => {
+    const original = parse(await fs.readFile(file, "utf-8"));
+    const reparsed = parse(write(original));
+    assert.deepEqual(reparsed.errors, []);
+    assert.deepEqual(reparsed.entete, original.entete);
+    assert.deepEqual(reparsed.semaine, original.semaine);
+    assert.deepEqual(reparsed.planning, original.planning);
+  });
+}

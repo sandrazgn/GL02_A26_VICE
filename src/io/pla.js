@@ -1,4 +1,4 @@
-import { PlaObject, NOM_REGEX, PROFESSION_REGEX, ADRESSE_REGEX, JOUR_REGEX, NB_JOURS, NB_SLOTS, parseCellule } from "./PlaObject.js";
+import { PlaObject, NOM_REGEX, PROFESSION_REGEX, ADRESSE_REGEX, JOUR_REGEX, NB_JOURS, NB_SLOTS, parseCellule, celluleToString } from "./PlaObject.js";
 
 const SBL = {
   dieses: "###",
@@ -207,6 +207,22 @@ export function parse(data, { showTokenize = false, showParsedSymbols = false } 
   return new PlaObject({ entete, semaine, planning }, scanner.getErrors());
 }
 
+/**
+ * Serialize a PlaObject to PLA text (inverse of `parse`).
+ *
+ * @param {PlaObject} pla
+ * @returns {string}
+ */
+export function write({ entete, semaine, planning }) {
+  const detail = entete.type === "beneficiaire" ? entete.adresse : entete.profession;
+  return [
+    `### ${entete.nom} -- ${detail}`,
+    semaine.join(";"),
+    ...planning.map((ligne) => ligne.map((c) => celluleToString(c) + ";").join("")),
+  ].join("\n");
+}
+
 export default {
   parse,
+  write,
 };

@@ -1,4 +1,4 @@
-import { PlaObject, NOM_REGEX, PROFESSION_REGEX, ADRESSE_REGEX, JOUR_REGEX, NB_JOURS, NB_SLOTS, parseCellule, celluleToString } from "./PlaObject.js";
+import { NOM_REGEX, PROFESSION_REGEX, ADRESSE_REGEX, JOUR_REGEX, NB_JOURS, NB_SLOTS, parseCellule } from "./grammar.js";
 
 const SBL = {
   dieses: "###",
@@ -88,15 +88,13 @@ function newScanner(tokens, lineIndexes, { showParsedSymbols = false } = {}) {
 }
 
 /**
- * Parse a PLA string
- *
- * Parsing errors (if any) are available in the `errors` property of the returned object.
+ * Parse a PLA string into its raw parts, even when there are errors. Internal: use `PlaObject.parse`.
  *
  * @param {string} data
  * @param {{ showTokenize?: boolean, showParsedSymbols?: boolean }} [options]
- * @returns {PlaObject}
+ * @returns {{ entete: import("./grammar.js").Entete, semaine: (string | null | undefined)[], planning: import("./grammar.js").Creneau[][], errors: object[] }}
  */
-export function parse(data, { showTokenize = false, showParsedSymbols = false } = {}) {
+export function parseGrid(data, { showTokenize = false, showParsedSymbols = false } = {}) {
   const { tokens, lineIndexes } = tokenize(data);
 
   if (showTokenize) {
@@ -199,25 +197,5 @@ export function parse(data, { showTokenize = false, showParsedSymbols = false } 
   const planning = parsePlanning();
   scanner.expect(SBL.eof);
 
-  return new PlaObject({ entete, semaine, planning }, scanner.getErrors());
+  return { entete, semaine, planning, errors: scanner.getErrors() };
 }
-
-/**
- * Serialize a PlaObject to PLA text (inverse of `parse`).
- *
- * @param {PlaObject} pla
- * @returns {string}
- */
-export function write({ entete, semaine, planning }) {
-  const detail = entete.type === "beneficiaire" ? entete.adresse : entete.profession;
-  return [
-    `### ${entete.nom} -- ${detail}`,
-    semaine.join(";"),
-    ...planning.map((ligne) => ligne.map((c) => celluleToString(c) + ";").join("")),
-  ].join("\n");
-}
-
-export default {
-  parse,
-  write,
-};

@@ -1,32 +1,45 @@
 #!/usr/bin/env node
 import * as p from '@clack/prompts';
+import { api } from './api.js';
+import { screenConsult, screenWorkspace } from './screens.js';
 import {
   clearScreen,
   formatError,
+  getSymbols,
   PALETTE,
   paint,
   renderBanner,
   renderBreadcrumb,
   renderCard,
   renderShortcutBar,
+  renderWorkspaceStrip,
 } from './ui.js';
 
-const MENU_OPTIONS = [
-  { value: 'workspace', label: 'Mes plannings' },
-  { value: 'consult', label: 'Consulter un planning' },
-  { value: 'stats', label: 'Statistiques d’un domicile' },
-  { value: 'conflicts', label: 'Détecter les conflits' },
-  { value: 'export', label: 'Exporter un planning en iCalendar' },
-  { value: 'import', label: 'Importer un planning depuis un iCalendar' },
-  { value: 'quit', label: 'Quitter' },
-];
+function buildMainMenuOptions(summary) {
+  const sym = getSymbols();
+  const fileHint = `${summary.total} fichier${summary.total > 1 ? 's' : ''}${
+    summary.erreurs > 0
+      ? ` ${sym.sep} ${summary.erreurs} erreur${summary.erreurs > 1 ? 's' : ''}`
+      : ''
+  }`;
 
-async function openScreen(label) {
+  return [
+    { value: 'workspace', label: 'Mes plannings', hint: fileHint },
+    { value: 'consult', label: 'Consulter un planning', hint: 'Grille hebdo interactive' },
+    { value: 'stats', label: 'Statistiques d’un domicile', hint: 'Histogramme et exports' },
+    { value: 'conflicts', label: 'Détecter les conflits', hint: 'Analyse croisée' },
+    { value: 'export', label: 'Exporter en iCalendar', hint: 'Format .ics' },
+    { value: 'import', label: 'Importer un iCalendar', hint: 'Mise à jour automatique' },
+    { value: 'quit', label: 'Quitter' },
+  ];
+}
+
+async function openPendingScreen(label) {
   clearScreen();
   console.log(renderBreadcrumb(['Accueil', label]));
   console.log('');
   console.log(
-    renderCard(label, [paint.muted('Écran non connecté.')], {
+    renderCard(label, [paint.muted('Cet écran sera connecté prochainement.')], {
       accent: PALETTE.lavender,
     })
   );
@@ -38,12 +51,22 @@ async function openScreen(label) {
 }
 
 async function main() {
+  await api.initWorkspace('./data');
   let running = true;
 
   while (running) {
     try {
+      const summary = api.getWorkspaceSummary();
+      const options = buildMainMenuOptions(summary);
+
       clearScreen();
-      console.log(renderBanner());
+      console.log(renderBanner({ dir: api.getCurrentDir() }));
+      console.log('');
+      console.log(
+        renderCard('Espace de travail', [renderWorkspaceStrip(summary)], {
+          accent: PALETTE.cyan,
+        })
+      );
       console.log('');
       console.log(
         renderShortcutBar([
@@ -56,7 +79,7 @@ async function main() {
 
       const choice = await p.select({
         message: 'Que souhaitez-vous faire ?',
-        options: MENU_OPTIONS,
+        options,
       });
 
       if (p.isCancel(choice) || choice === 'quit') {
@@ -64,8 +87,14 @@ async function main() {
         break;
       }
 
-      const selected = MENU_OPTIONS.find((item) => item.value === choice);
-      await openScreen(selected ? selected.label : 'Accueil');
+      if (choice === 'workspace') {
+        await screenWorkspace();
+      } else if (choice === 'consult') {
+        await screenConsult();
+      } else {
+        const selected = options.find((item) => item.value === choice);
+        await openPendingScreen(selected ? selected.label : 'Accueil');
+      }
     } catch (err) {
       console.log('');
       console.log(

@@ -1,5 +1,10 @@
+import readline from 'node:readline';
+import * as p from '@clack/prompts';
+import Table from 'cli-table3';
 import gradient from 'gradient-string';
 import pc from 'picocolors';
+
+export const CANCEL = Symbol('cancel');
 
 export const PALETTE = {
   mint: '#2ee59d',
@@ -41,6 +46,7 @@ export function getSymbols() {
       pointer: '>',
       block: '#',
       crumb: '>',
+      search: '?',
       tl: '+',
       tr: '+',
       bl: '+',
@@ -58,6 +64,7 @@ export function getSymbols() {
     pointer: '❯',
     block: '█',
     crumb: '›',
+    search: '⌕',
     tl: '╭',
     tr: '╮',
     bl: '╰',
@@ -120,7 +127,7 @@ const LOGO_ASCII = [
   '/_/ |_/_____/ \\___/_/  /_/  ',
 ];
 
-export function renderBanner() {
+export function renderBanner({ dir } = {}) {
   const logoLines = isAsciiMode() ? LOGO_ASCII : LOGO_UNICODE;
   const aurora = gradient([PALETTE.mint, PALETTE.cyan, PALETTE.indigo]);
   const renderedLogo = logoLines.map((line) =>
@@ -130,6 +137,7 @@ export function renderBanner() {
   const meta = [
     bold(paint.cyan('Association Adom — Tiloint')),
     paint.muted('Gestion des plannings de maintien à domicile'),
+    ...(dir ? [paint.muted(`Dossier : ${dir}`)] : []),
   ];
 
   const width = Math.max(...logoLines.map((l) => l.length));
@@ -177,6 +185,63 @@ export function renderCard(title, lines, { accent = PALETTE.cyan, minWidth = 58 
   return [top, ...body, bottom].join('\n');
 }
 
+export function renderStatusBadge(statut, errCount = 0) {
+  const sym = getSymbols();
+  if (statut === 'ok') return paint.mint(`${sym.ok} Valide`);
+  if (statut === 'avertissement') {
+    const label = errCount > 1 ? `${errCount} alertes` : '1 alerte';
+    return paint.gold(`${sym.warn} ${label}`);
+  }
+  const label = errCount > 1 ? `${errCount} erreurs` : '1 erreur';
+  return paint.coral(`${sym.err} ${errCount > 0 ? label : 'Invalide'}`);
+}
+
+export function renderWorkspaceStrip(summary) {
+  const sym = getSymbols();
+  if (!summary || summary.total === 0) {
+    return paint.gold(`${sym.warn} Aucun fichier .pla chargé`);
+  }
+  const parts = [
+    paint.mint(`${summary.valides} valide${summary.valides > 1 ? 's' : ''} ${sym.ok}`),
+    summary.erreurs > 0
+      ? paint.coral(`${summary.erreurs} erreur${summary.erreurs > 1 ? 's' : ''} ${sym.err}`)
+      : paint.muted(`0 erreur`),
+    paint.cyan(`${summary.total} fichier${summary.total > 1 ? 's' : ''}`),
+  ];
+  return parts.join(`  ${paint.muted(sym.sep)}  `);
+}
+
+export function renderTable(headers, rows) {
+  const ascii = isAsciiMode();
+  const chars = ascii
+    ? {
+        top: '-', 'top-mid': '+', 'top-left': '+', 'top-right': '+',
+        bottom: '-', 'bottom-mid': '+', 'bottom-left': '+', 'bottom-right': '+',
+        left: '|', 'left-mid': '+', mid: '-', 'mid-mid': '+',
+        right: '|', 'right-mid': '+', middle: '|',
+      }
+    : {
+        top: '─', 'top-mid': '┬', 'top-left': '╭', 'top-right': '╮',
+        bottom: '─', 'bottom-mid': '┴', 'bottom-left': '╰', 'bottom-right': '╯',
+        left: '│', 'left-mid': '├', mid: '─', 'mid-mid': '┼',
+        right: '│', 'right-mid': '┤', middle: '│',
+      };
+
+  const table = new Table({
+    head: headers.map((h) => bold(paint.cyan(h))),
+    chars,
+    style: {
+      head: [],
+      border: isNoColor() ? [] : ['grey'],
+    },
+  });
+
+  for (const row of rows) {
+    table.push(row);
+  }
+  return table.toString();
+}
+
 export function renderShortcutBar(shortcuts) {
   const sym = getSymbols();
   const formatted = shortcuts.map(
@@ -185,9 +250,453 @@ export function renderShortcutBar(shortcuts) {
   return formatted.join(`  ${paint.muted(sym.sep)}  `);
 }
 
+export function normalizeSearch(str) {
+  return String(str ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+export function filterItems(items, query) {
+  const q = normalizeSearch(query).trim();
+  if (!q) return items;
+  return items.filter((item) => {
+    const hay = normalizeSearch(`${item.label} ${item.hint ?? ''}`);
+    return hay.includes(q);
+  });
+}
+
+/**
+ * Sélecteur filtrable en temps réel (raw mode stdin).
+ * Retourne item.value ou CANCEL si l'utilisateur appuie sur Échap / Ctrl+C.
+ */
+export async function selectFilterable({
+  message,
+  items,
+  placeholder = 'Tapez pour filtrer...',
+  maxVisible = 8,
+  breadcrumb = null,
+}) {
+  if (!items || items.length === 0) return CANCEL;
+
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    const choice = await p.select({
+      message,
+      options: items.map((it) => ({ value: it.value, label: it.label, hint: it.hint })),
+    });
+    return p.isCancel(choice) ? CANCEL : choice;
+  }
+
+  return new Promise((resolve) => {
+    const sym = getSymbols();
+    let query = '';
+    let cursor = 0;
+
+    const render = () => {
+      const filtered = filterItems(items, query);
+      if (cursor >= filtered.length) cursor = Math.max(0, filtered.length - 1);
+
+      clearScreen();
+      if (breadcrumb) {
+        console.log(renderBreadcrumb(breadcrumb));
+        console.log('');
+      }
+      console.log(bold(paint.cyan(message)));
+      console.log('');
+
+      const queryDisplay = query
+        ? bold(paint.mint(query)) + paint.cyan('_')
+        : paint.muted(placeholder);
+      const countText = paint.muted(`(${filtered.length}/${items.length})`);
+      console.log(
+        renderCard('Recherche', [`${paint.lavender(sym.search)}  ${queryDisplay}  ${countText}`], {
+          accent: PALETTE.lavender,
+        })
+      );
+      console.log('');
+
+      if (filtered.length === 0) {
+        console.log(`  ${paint.gold(`${sym.warn} Aucun résultat pour « ${query} ».`)}`);
+      } else {
+        const start = Math.max(0, Math.min(cursor - Math.floor(maxVisible / 2), filtered.length - maxVisible));
+        const slice = filtered.slice(start, start + maxVisible);
+
+        if (start > 0) {
+          console.log(paint.muted(`  ... ${start} au-dessus`));
+        }
+        slice.forEach((item, idx) => {
+          const realIdx = start + idx;
+          const active = realIdx === cursor;
+          const prefix = active ? bold(paint.cyan(`${sym.pointer} `)) : '  ';
+          const label = active ? bold(paint.mint(item.label)) : item.label;
+          const hint = item.hint ? `  ${paint.muted(item.hint)}` : '';
+          console.log(`  ${prefix}${label}${hint}`);
+        });
+        const remaining = filtered.length - (start + slice.length);
+        if (remaining > 0) {
+          console.log(paint.muted(`  ... ${remaining} en dessous`));
+        }
+      }
+
+      console.log('');
+      console.log(
+        renderShortcutBar([
+          ['↑↓', 'Choisir'],
+          ['a-z', 'Filtrer'],
+          ['⌫', 'Effacer'],
+          ['⏎', 'Valider'],
+          ['Échap', 'Annuler'],
+        ])
+      );
+    };
+
+    const cleanup = () => {
+      process.stdin.removeListener('keypress', onKeypress);
+      if (process.stdin.isTTY) {
+        process.stdin.setRawMode(false);
+      }
+      process.stdin.pause();
+    };
+
+    const onKeypress = (str, key) => {
+      if (!key) return;
+
+      if (key.name === 'escape' || (key.ctrl && key.name === 'c')) {
+        cleanup();
+        resolve(CANCEL);
+        return;
+      }
+
+      const filtered = filterItems(items, query);
+
+      if (key.name === 'return' || key.name === 'enter') {
+        if (filtered.length === 0) return;
+        const selected = filtered[cursor];
+        cleanup();
+        resolve(selected.value);
+        return;
+      }
+
+      if (key.name === 'up') {
+        if (filtered.length > 0) {
+          cursor = (cursor - 1 + filtered.length) % filtered.length;
+        }
+        render();
+        return;
+      }
+
+      if (key.name === 'down') {
+        if (filtered.length > 0) {
+          cursor = (cursor + 1) % filtered.length;
+        }
+        render();
+        return;
+      }
+
+      if (key.name === 'backspace') {
+        query = query.slice(0, -1);
+        cursor = 0;
+        render();
+        return;
+      }
+
+      if (str && !key.ctrl && !key.meta && str.length === 1 && str >= ' ') {
+        query += str;
+        cursor = 0;
+        render();
+      }
+    };
+
+    readline.emitKeypressEvents(process.stdin);
+    process.stdin.setRawMode(true);
+    process.stdin.resume();
+    process.stdin.on('keypress', onKeypress);
+    render();
+  });
+}
+
 export function formatError(err) {
-  if (err && typeof err.message === 'string' && err.message.trim()) {
+  if (!err) return 'Une erreur est survenue. Revenez au menu principal et réessayez.';
+  if (err.code === 'ENOENT') {
+    return `${err.message || 'Le fichier ou dossier demandé est introuvable.'} Vérifiez le chemin saisi.`;
+  }
+  if (err.code === 'EACCES' || err.code === 'EPERM') {
+    return 'Accès refusé sur cet emplacement. Choisissez un autre chemin.';
+  }
+  if (typeof err.message === 'string' && err.message.trim()) {
     return err.message.trim();
   }
   return 'Une erreur est survenue. Revenez au menu principal et réessayez.';
+}
+
+const ASCII_PATTERNS = ['#', '=', '+', '*', '@', '%', '&'];
+const UNICODE_PATTERNS = ['█', '▓', '▒', '█', '▓', '▒', '█'];
+const SHORT_DAYS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
+
+function cellDescriptor(cell) {
+  if (!cell || cell.type === 'vide' || cell.type === 'missing' || cell.type === 'invalid') {
+    return null;
+  }
+  if (cell.type === 'intervenant') {
+    return {
+      key: cell.adresse || cell.nom,
+      label: `${cell.nom} (${cell.adresse})`,
+    };
+  }
+  return {
+    key: `${cell.profession} (${cell.nom})`,
+    label: `${cell.profession} (${cell.nom})`,
+  };
+}
+
+function collectLegend(grille) {
+  const map = new Map();
+  let idx = 0;
+  for (const row of grille ?? []) {
+    for (const cell of row ?? []) {
+      const desc = cellDescriptor(cell);
+      if (!desc || map.has(desc.key)) continue;
+      map.set(desc.key, {
+        label: desc.label,
+        color: PALETTE.grid[idx % PALETTE.grid.length],
+        pattern: isAsciiMode()
+          ? ASCII_PATTERNS[idx % ASCII_PATTERNS.length]
+          : UNICODE_PATTERNS[idx % UNICODE_PATTERNS.length],
+      });
+      idx += 1;
+    }
+  }
+  return map;
+}
+
+export function renderGridFrame(planning, {
+  startSlot = 14,
+  windowSize = 20,
+  slotToTime,
+  statusMessage = null,
+} = {}) {
+  const sym = getSymbols();
+  const legend = collectLegend(planning.grille);
+  const totalSlots = 48;
+  const safeStart = Math.max(0, Math.min(totalSlots - windowSize, startSlot));
+  const endSlot = Math.min(totalSlots - 1, safeStart + windowSize - 1);
+
+  const lines = [];
+  const subtitle = planning.profession || planning.adresse || '';
+  const crumb = ['Accueil', 'Consulter', `${planning.nom}${subtitle ? ` (${subtitle})` : ''}`, planning.periodeLabel];
+  lines.push(renderBreadcrumb(crumb));
+
+  const siblings = planning.siblingPeriods ?? [];
+  if (siblings.length > 1) {
+    const strip = siblings
+      .map((per) =>
+        per.id === planning.id
+          ? bold(paint.mint(`[${per.periodeLabel}]`))
+          : paint.muted(per.periodeLabel)
+      )
+      .join(` ${paint.muted(sym.sep)} `);
+    lines.push(`${paint.muted('Périodes :')} ${strip}`);
+  }
+  lines.push('');
+
+  const sepV = paint.muted(sym.v);
+  const hLine = paint.muted(
+    `${sym.h.repeat(6)}${isAsciiMode() ? '+' : '┼'}${Array(7).fill(sym.h.repeat(7)).join(isAsciiMode() ? '+' : '┼')}${isAsciiMode() ? '+' : '┤'}`
+  );
+  const headerCells = SHORT_DAYS.map((d) => bold(paint.cyan(`  ${d}  `))).join(sepV);
+  lines.push(`${bold(paint.lavender('Heure '))}${sepV}${headerCells}${sepV}`);
+  lines.push(hLine);
+
+  for (let slot = safeStart; slot <= endSlot; slot += 1) {
+    const timeStr = slotToTime(slot);
+    const isHour = slot % 2 === 0;
+    const timeLabel = isHour ? bold(paint.cyan(`${timeStr} `)) : paint.muted(`${timeStr} `);
+    const row = planning.grille?.[slot] ?? [];
+
+    const renderedCols = Array.from({ length: 7 }, (_, d) => {
+      const desc = cellDescriptor(row[d]);
+      if (!desc) return '       ';
+      const entry = legend.get(desc.key);
+      const bar = entry.pattern.repeat(5);
+      return ` ${hexColor(entry.color, bar)} `;
+    });
+
+    lines.push(`${timeLabel}${sepV}${renderedCols.join(sepV)}${sepV}`);
+  }
+
+  lines.push(hLine);
+  lines.push(
+    paint.muted(
+      `Plage affichée : ${slotToTime(safeStart)} – ${slotToTime(endSlot)}  (${safeStart + 1}–${endSlot + 1} / ${totalSlots} créneaux)`
+    )
+  );
+  lines.push('');
+
+  if (legend.size === 0) {
+    lines.push(paint.muted('Aucune intervention programmée sur cette période.'));
+  } else {
+    const legendLines = [...legend.values()].map((item) => {
+      const swatch = hexColor(item.color, item.pattern.repeat(2));
+      return `${swatch}  ${item.label}`;
+    });
+    lines.push(renderCard('Légende', legendLines, { accent: PALETTE.lavender, minWidth: 58 }));
+  }
+
+  if (statusMessage) {
+    lines.push('');
+    lines.push(
+      statusMessage.kind === 'ok'
+        ? paint.mint(statusMessage.text)
+        : paint.coral(statusMessage.text)
+    );
+  }
+
+  lines.push('');
+  const shortcuts = [
+    ['↑↓', 'Défiler'],
+    ['PgUp/Dn', '±4h'],
+    ...(siblings.length > 1 ? [['←→', 'Période']] : []),
+    ['g', 'Ouvrir graphique SVG'],
+    ['q / Échap', 'Retour'],
+  ];
+  lines.push(renderShortcutBar(shortcuts));
+
+  return lines.join('\n');
+}
+
+/**
+ * Visionneuse plein écran interactive pour la grille hebdomadaire 7×48.
+ */
+export async function runGridViewer({ loadById, initialId, slotToTime, onOpenChart }) {
+  let currentId = initialId;
+  let planning = loadById(currentId);
+  let startSlot = 14; // 07h00 par défaut
+  let statusMessage = null;
+  let busy = false;
+
+  const computeWindowSize = () => {
+    const rows = process.stdout.rows || 38;
+    const legendSize = Math.min(8, collectLegend(planning.grille).size);
+    return Math.max(10, Math.min(20, rows - 14 - legendSize));
+  };
+
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    console.log(renderGridFrame(planning, { startSlot, windowSize: 20, slotToTime }));
+    return;
+  }
+
+  return new Promise((resolve) => {
+    const render = () => {
+      const windowSize = computeWindowSize();
+      startSlot = Math.max(0, Math.min(48 - windowSize, startSlot));
+      clearScreen();
+      console.log(
+        renderGridFrame(planning, {
+          startSlot,
+          windowSize,
+          slotToTime,
+          statusMessage,
+        })
+      );
+    };
+
+    const cleanup = () => {
+      process.stdin.removeListener('keypress', onKeypress);
+      if (process.stdin.isTTY) {
+        process.stdin.setRawMode(false);
+      }
+      process.stdin.pause();
+    };
+
+    const onKeypress = async (str, key) => {
+      if (!key || busy) return;
+
+      if (key.name === 'escape' || key.name === 'q' || (key.ctrl && key.name === 'c')) {
+        cleanup();
+        resolve();
+        return;
+      }
+
+      const windowSize = computeWindowSize();
+
+      if (key.name === 'up') {
+        startSlot = Math.max(0, startSlot - 1);
+        statusMessage = null;
+        render();
+        return;
+      }
+      if (key.name === 'down') {
+        startSlot = Math.min(48 - windowSize, startSlot + 1);
+        statusMessage = null;
+        render();
+        return;
+      }
+      if (key.name === 'pageup') {
+        startSlot = Math.max(0, startSlot - 8);
+        statusMessage = null;
+        render();
+        return;
+      }
+      if (key.name === 'pagedown') {
+        startSlot = Math.min(48 - windowSize, startSlot + 8);
+        statusMessage = null;
+        render();
+        return;
+      }
+      if (key.name === 'home') {
+        startSlot = 0;
+        statusMessage = null;
+        render();
+        return;
+      }
+      if (key.name === 'end') {
+        startSlot = 48 - windowSize;
+        statusMessage = null;
+        render();
+        return;
+      }
+
+      if (key.name === 'left' || key.name === 'right') {
+        const siblings = planning.siblingPeriods ?? [];
+        if (siblings.length > 1) {
+          const idx = siblings.findIndex((s) => s.id === currentId);
+          const nextIdx = key.name === 'right'
+            ? (idx + 1) % siblings.length
+            : (idx - 1 + siblings.length) % siblings.length;
+          currentId = siblings[nextIdx].id;
+          planning = loadById(currentId);
+          statusMessage = null;
+          render();
+        }
+        return;
+      }
+
+      if (str && str.toLowerCase() === 'g' && onOpenChart) {
+        busy = true;
+        statusMessage = { kind: 'ok', text: 'Génération du graphique SVG en cours...' };
+        render();
+        try {
+          const res = await onOpenChart(currentId);
+          statusMessage = {
+            kind: 'ok',
+            text: `Graphique généré et ouvert : ${res.outPath}`,
+          };
+        } catch (err) {
+          statusMessage = {
+            kind: 'err',
+            text: formatError(err),
+          };
+        } finally {
+          busy = false;
+          render();
+        }
+      }
+    };
+
+    readline.emitKeypressEvents(process.stdin);
+    process.stdin.setRawMode(true);
+    process.stdin.resume();
+    process.stdin.on('keypress', onKeypress);
+    render();
+  });
 }

@@ -1,3 +1,5 @@
+import { Creneau } from './Creneau.js';
+
 /**
  * Représente un intervenant (professionnel de santé ou de service à domicile).
  *
@@ -21,12 +23,40 @@ export class Intervenant {
   }
 
   /**
-   * Retourne les créneaux filtrés par jour
+   * Retourne uniquement les créneaux non vides.
+   * @returns {Creneau[]}
+   */
+  creneauxOccupes() {
+    return this.creneaux.filter(c => !c.vide);
+  }
+
+  /**
+   * Retourne les créneaux occupés filtrés par jour
    * @param {string} jour
    * @returns {Creneau[]}
    */
+  creneauxParJour(jour) {
+    return this.creneauxOccupes().filter(c => c.jour === jour);
+  }
+
+  /**
+   * Alias conservé pour compatibilité avec l'orthographe précédente.
+   * @deprecated Utiliser creneauxParJour()
+   */
   creaneauxParJour(jour) {
-    return this.creneaux.filter(c => c.jour === jour);
+    return this.creneauxParJour(jour);
+  }
+
+  /**
+   * Regroupe les créneaux consécutifs chez un même domicilié en interventions.
+   * @returns {Array<{jour: string, slotDebut: number, slotFin: number, heureDebut: string, heureFin: string, nbCreneaux: number, dureeMinutes: number, dureeHeures: number, domicilie: string | null, adresse: string | null, service: string | null, personne: string | null, valeur: string, creneaux: Creneau[]}>}
+   */
+  interventions() {
+    return Creneau.regrouperEnInterventions(this.creneaux).map(i => ({
+      ...i,
+      domicilie: i.service,
+      adresse:   i.personne,
+    }));
   }
 
   /**
@@ -34,43 +64,27 @@ export class Intervenant {
    * @returns {string[]}
    */
   domiciliesDistincts() {
-    const set = new Set(this.creneaux.map(c => c.service).filter(Boolean));
+    const set = new Set(this.creneauxOccupes().map(c => c.service).filter(Boolean));
     return [...set];
   }
 
   /**
-   * Calcule le volume total en heures (nb_créneaux × 0.5h)
+   * Calcule le volume total en heures (nb_créneaux occupés × 0.5h)
    * @returns {number} ex: 4.5
    */
   volumeHoraire() {
-    return this.creneaux.length * 0.5;
+    return this.creneauxOccupes().length * 0.5;
   }
 
   /**
-   * Détecte les conflits : un même slot occupé plusieurs fois le même jour
-   * (ne devrait pas arriver, mais utile pour vérification)
-   * @returns {Array<{jour, slot, creneaux}>}
+   * Détecte les conflits internes : un même slot occupé plusieurs fois le même jour.
+   * @returns {Array<{jour: string, slot: number, creneaux: Creneau[]}>}
    */
   detecterConflits() {
-    const conflits = [];
-    const jours = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
-
-    for (const jour of jours) {
-      const parSlot = {};
-      for (const c of this.creaneauxParJour(jour)) {
-        if (!parSlot[c.slot]) parSlot[c.slot] = [];
-        parSlot[c.slot].push(c);
-      }
-      for (const [slot, crenList] of Object.entries(parSlot)) {
-        if (crenList.length > 1) {
-          conflits.push({ jour, slot: Number(slot), creneaux: crenList });
-        }
-      }
-    }
-    return conflits;
+    return Creneau.detecterConflitsGrille(this.creneaux);
   }
 
   toString() {
-    return `${this.nom} (${this.metier}) — S${this.semaineDebut}–S${this.semaineFin}, ${this.creneaux.length} créneaux, ${this.volumeHoraire()}h`;
+    return `${this.nom} (${this.metier}) — S${this.semaineDebut}–S${this.semaineFin}, ${this.creneauxOccupes().length} créneaux, ${this.volumeHoraire()}h`;
   }
 }

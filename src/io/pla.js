@@ -1,3 +1,5 @@
+import { PlaObject, NOM_REGEX, PROFESSION_REGEX, ADRESSE_REGEX, JOUR_REGEX, NB_JOURS, NB_SLOTS, parseCellule } from "./PlaObject.js";
+
 const SBL = {
   dieses: "###",
   tirets: "--",
@@ -5,12 +7,6 @@ const SBL = {
   crlf: "CRLF", // crlf or lf to support windows and unix
   eof: undefined, // end of file
 };
-
-export const NOM_REGEX = /^[\p{L}\d]+(?:\.? [\p{L}\d ]+)?$/u;
-export const PROFESSION_REGEX = /^[\p{L} ]+$/u;
-export const ADRESSE_REGEX = /^\d+(?: bis)?,\s*[\p{L} ]+,\s*\d{5}\s+[\p{L} ]+$/u;
-export const JOUR_REGEX = /^[\p{L}]+$/u;
-const CRENEAU_REGEX = /^([^()]+?)\s*\(([^()]+)\)$/;
 
 const SEPARATOR = /(\r\n|\n|;|### | -- )/;
 
@@ -97,35 +93,13 @@ function newScanner(tokens, lineIndexes, { showParsedSymbols = false } = {}) {
 }
 
 /**
- * @typedef
- * { { nom: string | null | undefined, type: "beneficiaire", adresse: string }
- * | { nom: string | null | undefined, type: "intervenant", profession: string }
- * | { nom: string | null | undefined, type: null }
- * } Entete
- */
-
-/**
- * @typedef
- * { { type: "vide" }
- * | { type: "missing" }
- * | { type: "intervenant", nom: string, adresse: string }
- * | { type: "beneficiaire", profession: string, nom: string }
- * | { type: "invalid", raw: string | null | undefined }
- * } Creneau
- */
-
-/**
  * Parse a PLA string
+ *
+ * Parsing errors (if any) are available in the `errors` property of the returned object.
  *
  * @param {string} data
  * @param {{ showTokenize?: boolean, showParsedSymbols?: boolean }} [options]
- * @returns {{
- *  parsedData: {
- *    entete: Entete,
- *    semaine: (string | null | undefined)[],
- *    planning: Creneau[][] },
- *  errors: string[]
- * }}
+ * @returns {PlaObject}
  */
 export function parse(data, { showTokenize = false, showParsedSymbols = false } = {}) {
   const { tokens, lineIndexes } = tokenize(data);
@@ -171,7 +145,7 @@ export function parse(data, { showTokenize = false, showParsedSymbols = false } 
     return curS;
   };
 
-  const parseSemaine = () => Array.from({ length: 7 }, () => parseJour());
+  const parseSemaine = () => Array.from({ length: NB_JOURS }, () => parseJour());
 
   const parseCreneau = () => {
     if (scanner.check(SBL.vide)) {
@@ -185,28 +159,18 @@ export function parse(data, { showTokenize = false, showParsedSymbols = false } 
     }
 
     const curS = scanner.next();
-    const matched = curS ? curS.match(CRENEAU_REGEX) : null;
-    if (matched) {
-      const left = matched[1].trim();
-      const inside = matched[2].trim();
-
-      if (inside.match(ADRESSE_REGEX) && left.match(NOM_REGEX)) {
-        return { type: "intervenant", nom: left, adresse: inside };
-      }
-      if (left.match(PROFESSION_REGEX) && inside.match(NOM_REGEX)) {
-        return { type: "beneficiaire", profession: left, nom: inside };
-      }
+    const creneau = parseCellule(curS);
+    if (creneau.type === "invalid") {
+      scanner.errMsg(`Invalid creneau: ${curS}`);
     }
-
-    scanner.errMsg(`Invalid creneau: ${curS}`);
-    return { type: "invalid", raw: curS };
+    return creneau;
   };
 
   const parseLigneCreneau = () => {
     const creneaux = [];
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < NB_JOURS; i++) {
       if (scanner.check(SBL.crlf) || scanner.check(SBL.eof)) {
-        scanner.errMsg(`Incomplete ligne_creneau: expected 7 creneaux, got ${i}`);
+        scanner.errMsg(`Incomplete ligne_creneau: expected ${NB_JOURS} creneaux, got ${i}`);
         break;
       }
       creneaux.push(parseCreneau());
@@ -220,13 +184,13 @@ export function parse(data, { showTokenize = false, showParsedSymbols = false } 
 
   const parsePlanning = () => {
     const lignes = [];
-    for (let i = 0; i < 48; i++) {
+    for (let i = 0; i < NB_SLOTS; i++) {
       if (scanner.check(SBL.eof)) {
-        scanner.errMsg(`Incomplete planning: expected 48 lines, got ${i}`);
+        scanner.errMsg(`Incomplete planning: expected ${NB_SLOTS} lines, got ${i}`);
         break;
       }
       lignes.push(parseLigneCreneau());
-      if (i < 47) {
+      if (i < NB_SLOTS - 1) {
         scanner.expect(SBL.crlf);
       }
     }
@@ -240,14 +204,7 @@ export function parse(data, { showTokenize = false, showParsedSymbols = false } 
   const planning = parsePlanning();
   scanner.expect(SBL.eof);
 
-  return {
-    parsedData: {
-      entete,
-      semaine,
-      planning,
-    },
-    errors: scanner.getErrors(),
-  };
+  return new PlaObject({ entete, semaine, planning }, scanner.getErrors());
 }
 
 export default {

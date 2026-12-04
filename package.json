@@ -19,6 +19,9 @@
   "author": "VICE team: Vianney JACQUEMOT, Sandra NYETAM, Yohan MBIDA, Rayan AKIL",
   "type": "module",
   "main": "src/cli/index.js",
+  "imports": {
+    "#formats/pla": "./src/formats/pla/index.js"
+  },
   "scripts": {
     "start": "node src/cli/index.js",
     "test" : "node --test \"tests/**/*.test.js\""

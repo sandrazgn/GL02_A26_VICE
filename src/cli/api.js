@@ -1,9 +1,16 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import plaParser from '../io/plaParser.js';
+import { PlaObject } from '#formats/pla';
 import { Creneau } from '../models/Creneau.js';
-import { exportChart, gridSpec } from '../rapport.js';
+import { detecterConflits, statsDomicilie } from '../moteur/verification.js';
+import {
+  exportChart,
+  exportSummary,
+  gridSpec,
+  statsBarSpec,
+  statsDonutSpec,
+} from '../rapport.js';
 
 let currentDir = './data';
 let entries = [];
@@ -12,16 +19,6 @@ function createCliError(code, message) {
   const err = new Error(message);
   err.code = code;
   return err;
-}
-
-function parsePlaSilently(content) {
-  const originalLog = console.log;
-  console.log = () => {};
-  try {
-    return plaParser.parse(content);
-  } finally {
-    console.log = originalLog;
-  }
 }
 
 function parseFilenameMeta(filePath) {
@@ -84,10 +81,16 @@ async function findPlaFiles(dir) {
 
 async function loadSingleFile(fullPath, baseDir) {
   const content = await fs.readFile(fullPath, 'utf-8');
-  const { parsedData, errors } = parsePlaSilently(content);
+  const { result: pla, errors } = PlaObject.parse(content);
   const meta = parseFilenameMeta(fullPath);
-  const entete = parsedData?.entete ?? {};
-  const statut = errors.length === 0 ? 'ok' : 'erreur';
+  const entete = pla?.entete ?? {};
+  const statut = pla ? 'ok' : 'erreur';
+  const model = pla
+    ? pla.toModel({
+        semaineDebut: meta.semaineDebut ?? 1,
+        semaineFin: meta.semaineFin ?? 52,
+      })
+    : null;
 
   return {
     id: path.resolve(fullPath),
@@ -102,8 +105,10 @@ async function loadSingleFile(fullPath, baseDir) {
     semaineDebut: meta.semaineDebut,
     semaineFin: meta.semaineFin,
     periodeLabel: meta.periodeLabel,
-    jours: parsedData?.semaine ?? [],
-    grille: parsedData?.planning ?? [],
+    jours: pla?.semaine ?? [],
+    grille: pla?.planning ?? [],
+    pla,
+    model,
     erreurs: errors,
     messageErreur: formatParseError(errors),
   };
@@ -221,10 +226,12 @@ export const api = {
       if (e.statut === 'ok') valides += 1;
       else erreurs += 1;
     }
+    const conflits = this.detectConflicts().length;
     return {
       total: entries.length,
       valides,
       erreurs,
+      conflits,
     };
   },
 
@@ -324,16 +331,69 @@ export const api = {
     const legendTitle = planning.type === 'intervenant' ? 'Bénéficiaire / Adresse' : 'Service / Intervenant';
     const spec = gridSpec(cells, { titre, legendTitle });
 
-    const safeName = `${planning.nom}_${planning.periodeLabel}`
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-zA-Z0-9_-]+/g, '_');
+    const safeName = toSafeSlug(`${planning.nom}_${planning.periodeLabel}`);
     const outPath = await exportChart(spec, path.join('./sortie', `planning_${safeName}.svg`));
 
     openInDefaultBrowser(outPath);
     return { outPath, titre };
   },
+
+  detectConflicts(ids = null) {
+    const filterSet = ids && ids.length > 0 ? new Set(ids) : null;
+    const models = entries
+      .filter((e) => e.statut === 'ok' && e.model && (!filterSet || filterSet.has(e.id)))
+      .map((e) => e.model);
+
+    if (models.length === 0) return [];
+    return detecterConflits(models);
+  },
+
+  weeklyStats(id) {
+    const planning = this.loadPlanning(id);
+    if (planning.type !== 'beneficiaire' || !planning.model) {
+      throw createCliError(
+        'INVALID_TYPE',
+        'Les statistiques hebdomadaires s’appliquent uniquement aux plannings de domicile.'
+      );
+    }
+    const stats = statsDomicilie(planning.model);
+    return {
+      ...stats,
+      id: planning.id,
+      nom: planning.nom,
+      adresse: planning.adresse,
+      periodeLabel: planning.periodeLabel,
+      slug: toSafeSlug(`${planning.nom}_${planning.periodeLabel}`),
+    };
+  },
+
+  async exportStatsSummary(id, outPath) {
+    const stats = this.weeklyStats(id);
+    const saved = await exportSummary(stats, outPath);
+    return { outPath: saved, stats };
+  },
+
+  async exportStatsChart(id, kind, outPath, { open = false } = {}) {
+    const stats = this.weeklyStats(id);
+    const titre = `${stats.nom} (${stats.periodeLabel})`;
+    const spec = kind === 'donut'
+      ? statsDonutSpec(stats, { titre })
+      : statsBarSpec(stats, { titre });
+    const targetPath = outPath || path.join('./sortie', `stats_${kind}_${stats.slug}.svg`);
+    const saved = await exportChart(spec, targetPath);
+    if (open) {
+      openInDefaultBrowser(saved);
+    }
+    return { outPath: saved, titre };
+  },
 };
+
+function toSafeSlug(text) {
+  return String(text ?? 'export')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_');
+}
 
 function openInDefaultBrowser(filePath) {
   try {

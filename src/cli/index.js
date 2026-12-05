@@ -1,7 +1,12 @@
 #!/usr/bin/env node
 import * as p from '@clack/prompts';
 import { api } from './api.js';
-import { screenConsult, screenWorkspace } from './screens.js';
+import {
+  screenConflicts,
+  screenConsult,
+  screenStats,
+  screenWorkspace,
+} from './screens.js';
 import {
   clearScreen,
   formatError,
@@ -23,11 +28,16 @@ function buildMainMenuOptions(summary) {
       : ''
   }`;
 
+  const conflictHint =
+    summary.conflits > 0
+      ? paint.gold(`${sym.dot} ${summary.conflits} détecté${summary.conflits > 1 ? 's' : ''}`)
+      : paint.mint('Aucun conflit');
+
   return [
     { value: 'workspace', label: 'Mes plannings', hint: fileHint },
     { value: 'consult', label: 'Consulter un planning', hint: 'Grille hebdo interactive' },
     { value: 'stats', label: 'Statistiques d’un domicile', hint: 'Histogramme et exports' },
-    { value: 'conflicts', label: 'Détecter les conflits', hint: 'Analyse croisée' },
+    { value: 'conflicts', label: 'Détecter les conflits', hint: conflictHint },
     { value: 'export', label: 'Exporter en iCalendar', hint: 'Format .ics' },
     { value: 'import', label: 'Importer un iCalendar', hint: 'Mise à jour automatique' },
     { value: 'quit', label: 'Quitter' },
@@ -91,6 +101,10 @@ async function main() {
         await screenWorkspace();
       } else if (choice === 'consult') {
         await screenConsult();
+      } else if (choice === 'stats') {
+        await screenStats();
+      } else if (choice === 'conflicts') {
+        await screenConflicts();
       } else {
         const selected = options.find((item) => item.value === choice);
         await openPendingScreen(selected ? selected.label : 'Accueil');

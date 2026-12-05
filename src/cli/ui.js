@@ -1,3 +1,7 @@
+/**
+ * Couche visuelle de la CLI : thème Aurora Boréale, compatibilité NO_COLOR / ADOM_ASCII,
+ * composants purs d'affichage, sélecteur filtrable temps réel et grille 7×48 interactive.
+ */
 import readline from 'node:readline';
 import * as p from '@clack/prompts';
 import Table from 'cli-table3';
@@ -113,18 +117,21 @@ export function clearScreen() {
 }
 
 const LOGO_UNICODE = [
-  '  █████╗ ██████╗  ██████╗ ███╗   ███╗',
-  ' ██╔══██╗██╔══██╗██╔═══██╗████╗ ████║',
-  ' ███████║██║  ██║██║   ██║██╔████╔██║',
-  ' ██╔══██║██║  ██║██║   ██║██║╚██╔╝██║',
-  ' ╚═╝  ╚═╝╚═════╝  ╚═════╝ ╚═╝     ╚═╝',
+  '   ╱██╲    ██████╲    ╭████╮    ██    ██',
+  '  ╱████╲   ██    ██╲  ██    ██   ███  ███',
+  ' ╱██  ██╲  ██     ██  ██    ██   ██ ██ ██',
+  '╱████████╲ ██     ██  ██    ██   ██    ██',
+  '██      ██ ██    ██╱  ██    ██   ██    ██',
+  '██      ██ ██████╱    ╰████╯    ██    ██'
 ];
 
 const LOGO_ASCII = [
-  '   ___   ____   ___  __  __',
-  '  / _ | / __ \\ / _ \\/  |/  /',
-  ' / __ |/ /_/ // // / /|_/ / ',
-  '/_/ |_/_____/ \\___/_/  /_/  ',
+  '    /\\      ______\\     .----.     |\\    /|',
+  '   /  \\    |      |\\   /      \\    ||\\  /||',
+  '  /    \\   |       |  |        |   | |\\/| |',
+  ' /------\\  |       |  |        |   | |  | |',
+  '/        \\ |      /   |        |   |      |',
+  '|        | |_____/     `------`    |      |'
 ];
 
 export function renderBanner({ dir } = {}) {
@@ -149,13 +156,15 @@ export function renderBanner({ dir } = {}) {
   return merged.join('\n');
 }
 
-export function renderBreadcrumb(segments) {
+export function renderBreadcrumb(segments, { showCancelHint = false } = {}) {
   const sym = getSymbols();
   const styled = segments.map((seg, i) =>
     i === segments.length - 1 ? bold(paint.cyan(seg)) : paint.lavender(seg)
   );
   const sep = ` ${paint.muted(sym.crumb)} `;
-  return styled.join(sep);
+  const line = styled.join(sep);
+  if (!showCancelHint) return line;
+  return `${line}\n${paint.muted('Ctrl+C : annuler et revenir')}`;
 }
 
 export function renderCard(title, lines, { accent = PALETTE.cyan, minWidth = 58 } = {}) {
@@ -215,6 +224,9 @@ export function renderWorkspaceStrip(summary) {
   return parts.join(`  ${paint.muted(sym.sep)}  `);
 }
 
+/**
+ * Affiche l'histogramme en blocs par jour avec le détail des intervenants distincts (SPEC 4).
+ */
 export function renderHistogram(parJour, { maxWidth = 18 } = {}) {
   const sym = getSymbols();
   const rows = parJour ?? [];
@@ -264,17 +276,17 @@ export function renderTable(headers, rows, { colWidths, wordWrap = false } = {})
   const ascii = isAsciiMode();
   const chars = ascii
     ? {
-        top: '-', 'top-mid': '+', 'top-left': '+', 'top-right': '+',
-        bottom: '-', 'bottom-mid': '+', 'bottom-left': '+', 'bottom-right': '+',
-        left: '|', 'left-mid': '+', mid: '-', 'mid-mid': '+',
-        right: '|', 'right-mid': '+', middle: '|',
-      }
+      top: '-', 'top-mid': '+', 'top-left': '+', 'top-right': '+',
+      bottom: '-', 'bottom-mid': '+', 'bottom-left': '+', 'bottom-right': '+',
+      left: '|', 'left-mid': '+', mid: '-', 'mid-mid': '+',
+      right: '|', 'right-mid': '+', middle: '|',
+    }
     : {
-        top: '─', 'top-mid': '┬', 'top-left': '╭', 'top-right': '╮',
-        bottom: '─', 'bottom-mid': '┴', 'bottom-left': '╰', 'bottom-right': '╯',
-        left: '│', 'left-mid': '├', mid: '─', 'mid-mid': '┼',
-        right: '│', 'right-mid': '┤', middle: '│',
-      };
+      top: '─', 'top-mid': '┬', 'top-left': '╭', 'top-right': '╮',
+      bottom: '─', 'bottom-mid': '┴', 'bottom-left': '╰', 'bottom-right': '╯',
+      left: '│', 'left-mid': '├', mid: '─', 'mid-mid': '┼',
+      right: '│', 'right-mid': '┤', middle: '│',
+    };
 
   const table = new Table({
     head: headers.map((h) => bold(paint.cyan(h))),
@@ -520,6 +532,9 @@ function collectLegend(grille) {
   return map;
 }
 
+/**
+ * Construit une vue texte de la grille hebdomadaire (fenêtre glissante sur les 48 créneaux).
+ */
 export function renderGridFrame(planning, {
   startSlot = 14,
   windowSize = 20,

@@ -1,8 +1,15 @@
+/**
+ * Couche d'adaptation unique entre les écrans CLI, le système de fichiers
+ * et les modules métier (#formats/pla, #formats/ical, moteur/, rapport.js).
+ */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { IcsObject } from '#formats/ical';
 import { PlaObject } from '#formats/pla';
-import { Creneau } from '../models/Creneau.js';
+import { Creneau, JOURS_SEMAINE } from '../models/Creneau.js';
+import { Domicilie } from '../models/Domicilie.js';
+import { integrerPlanning } from '../moteur/coordination.js';
 import { detecterConflits, statsDomicilie } from '../moteur/verification.js';
 import {
   exportChart,
@@ -21,6 +28,10 @@ function createCliError(code, message) {
   return err;
 }
 
+/**
+ * Extrait la plage de semaines et les indices (type, nom) depuis le nom du fichier .pla
+ * (ex: S1_19_Dom_Alberti.pla ou S20_Int_Gross.pla).
+ */
 function parseFilenameMeta(filePath) {
   const base = path.basename(filePath, path.extname(filePath));
   const rangeMatch = base.match(/^S(\d{1,2})_(\d{1,2})_(Dom|Int)_(.+)$/i);
@@ -79,6 +90,9 @@ async function findPlaFiles(dir) {
   return results.sort((a, b) => a.localeCompare(b, 'fr'));
 }
 
+/**
+ * Lit, parse via PlaObject et convertit un fichier .pla en entrée d'espace de travail.
+ */
 async function loadSingleFile(fullPath, baseDir) {
   const content = await fs.readFile(fullPath, 'utf-8');
   const { result: pla, errors } = PlaObject.parse(content);
@@ -299,6 +313,9 @@ export const api = {
     };
   },
 
+  /**
+   * Génère le SVG de la grille hebdomadaire (Annexe 3) et l'ouvre dans le navigateur.
+   */
   async exportAndOpenGridChart(id) {
     const planning = this.loadPlanning(id);
     const jours = planning.jours.length === 7
@@ -338,6 +355,9 @@ export const api = {
     return { outPath, titre };
   },
 
+  /**
+   * SPEC 3 — Analyse les conflits sur tous les plannings valides ou une sélection d'IDs.
+   */
   detectConflicts(ids = null) {
     const filterSet = ids && ids.length > 0 ? new Set(ids) : null;
     const models = entries
@@ -348,6 +368,9 @@ export const api = {
     return detecterConflits(models);
   },
 
+  /**
+   * SPEC 4 — Calcule les statistiques hebdomadaires d'un planning de domicile.
+   */
   weeklyStats(id) {
     const planning = this.loadPlanning(id);
     if (planning.type !== 'beneficiaire' || !planning.model) {
@@ -386,7 +409,186 @@ export const api = {
     }
     return { outPath: saved, titre };
   },
+
+  /**
+   * SPEC 1 — Exporte un planning chargé vers un fichier iCalendar (.ics).
+   */
+  async exportIcs(id, outPath, { annee = new Date().getFullYear() } = {}) {
+    const planning = this.loadPlanning(id);
+    const cleaned = (outPath ?? '').trim();
+    if (!cleaned) {
+      throw createCliError('INVALID_PATH', 'Le chemin du fichier .ics de sortie est vide.');
+    }
+    const target = cleaned.toLowerCase().endsWith('.ics') ? cleaned : `${cleaned}.ics`;
+    const { result: icsObj, errors } = IcsObject.fromModel(planning.model, { annee });
+    if (!icsObj) {
+      throw createCliError('ICS_EXPORT_ERROR', errors[0]?.msg || 'Impossible de générer le fichier iCalendar.');
+    }
+
+    const resolved = path.resolve(target);
+    await fs.mkdir(path.dirname(resolved), { recursive: true });
+    await fs.writeFile(resolved, icsObj.serialize(), 'utf-8');
+
+    return {
+      outPath: resolved,
+      annee: Number(annee),
+      nbEvenements: icsObj.events.length,
+      nom: planning.nom,
+      periodeLabel: planning.periodeLabel,
+    };
+  },
+
+  /**
+   * SPEC 2, 3 & 7 — Importe un .ics, génère le .pla correspondant, détecte les conflits
+   * et régénère les .ics des plannings impactés dans outputDir.
+   */
+  async importIcs(filePath, {
+    type,
+    nom,
+    detail = '',
+    semaineDebut = 1,
+    semaineFin = 52,
+    annee = new Date().getFullYear(),
+    outputDir = './sortie',
+  }) {
+    const cleaned = (filePath ?? '').trim();
+    if (!cleaned) {
+      throw createCliError('INVALID_PATH', 'Le chemin du fichier .ics est vide.');
+    }
+    const resolved = path.resolve(cleaned);
+    let content;
+    try {
+      content = await fs.readFile(resolved, 'utf-8');
+    } catch (err) {
+      if (err.code === 'ENOENT') {
+        throw createCliError('ENOENT', `Le fichier « ${cleaned} » est introuvable.`);
+      }
+      throw err;
+    }
+
+    const { result: icsObj, errors } = IcsObject.parse(content);
+    if (!icsObj) {
+      throw createCliError('IcsFormatError', errors[0]?.msg || 'Le fichier iCalendar est invalide.');
+    }
+
+    const sDebut = Number(semaineDebut) || 1;
+    const sFin = Math.max(sDebut, Number(semaineFin) || sDebut);
+    const { model, warnings } = icsObj.toModel({
+      type,
+      nom,
+      adresse: type === 'beneficiaire' ? detail : '',
+      profession: type === 'intervenant' ? detail : '',
+      semaineDebut: sDebut,
+      semaineFin: sFin,
+    });
+
+    const existingModels = entries
+      .filter((e) => e.statut === 'ok' && e.model)
+      .map((e) => e.model);
+
+    const integration = integrerPlanning(existingModels, model);
+
+    const periodeLabel = sDebut === sFin ? `S${sDebut}` : `S${sDebut}–S${sFin}`;
+    const { result: pla, errors: plaErrors } = PlaObject.fromModel(model);
+    const grille = pla ? pla.planning : buildGridFromModel(model);
+
+    const outBase = path.resolve(outputDir);
+    await fs.mkdir(outBase, { recursive: true });
+
+    let plaOutPath = null;
+    if (pla) {
+      const pTag = sDebut === sFin ? `S${sDebut}` : `S${sDebut}_${sFin}`;
+      const typeTag = type === 'beneficiaire' ? 'Dom' : 'Int';
+      const plaFileName = `${pTag}_${typeTag}_${toSafeSlug(model.nom)}.pla`;
+      plaOutPath = path.join(outBase, plaFileName);
+      await fs.writeFile(plaOutPath, pla.serialize(), 'utf-8');
+    } else if (plaErrors.length > 0) {
+      warnings.push({
+        message: `Fichier .pla non généré (${plaErrors[0].msg}), mais le planning reste chargé en mémoire.`,
+      });
+    }
+
+    const newEntry = {
+      id: `import::${type}::${nom.trim().toLowerCase()}::${sDebut}-${sFin}`,
+      fichier: plaOutPath ? path.basename(plaOutPath) : path.basename(resolved),
+      chemin: plaOutPath ?? resolved,
+      cheminRelatif: plaOutPath ? path.basename(plaOutPath) : path.basename(resolved),
+      statut: 'ok',
+      type,
+      nom: model.nom,
+      adresse: model instanceof Domicilie ? model.adresse : null,
+      profession: model instanceof Domicilie ? null : model.metier,
+      semaineDebut: sDebut,
+      semaineFin: sFin,
+      periodeLabel,
+      jours: [...JOURS_SEMAINE],
+      grille,
+      pla: pla ?? null,
+      model,
+      erreurs: [],
+      messageErreur: null,
+    };
+
+    if (integration.remplace) {
+      const idx = entries.findIndex((e) => e.model === integration.remplace);
+      if (idx >= 0) {
+        entries[idx] = { ...newEntry, id: entries[idx].id };
+      } else {
+        entries.push(newEntry);
+      }
+    } else {
+      entries.push(newEntry);
+    }
+
+    // SPEC 7 : régénérer automatiquement les .ics des plannings impactés dans outputDir
+    const transmittedFiles = [];
+
+    for (const impacted of integration.planningsImpactes) {
+      const { result: impactedIcs } = IcsObject.fromModel(impacted, { annee });
+      if (!impactedIcs) continue;
+      const pLabel = impacted.semaineDebut === impacted.semaineFin
+        ? `S${impacted.semaineDebut}`
+        : `S${impacted.semaineDebut}-S${impacted.semaineFin}`;
+      const fileName = `maj_${toSafeSlug(impacted.nom)}_${pLabel}.ics`;
+      const outFile = path.join(outBase, fileName);
+      await fs.writeFile(outFile, impactedIcs.serialize(), 'utf-8');
+      transmittedFiles.push({
+        nom: impacted.nom,
+        periode: pLabel,
+        fichier: fileName,
+        chemin: outFile,
+      });
+    }
+
+    return {
+      entry: toSummary(newEntry),
+      remplace: Boolean(integration.remplace),
+      nbCreneaux: model.creneauxOccupes().length,
+      plaOutPath,
+      warnings,
+      conflits: integration.conflits,
+      personnesConcernees: integration.personnesConcernees,
+      personnesSansPlanning: integration.personnesSansPlanning,
+      transmittedFiles,
+      outputDir,
+    };
+  },
 };
+
+function buildGridFromModel(model) {
+  const isDom = model instanceof Domicilie;
+  const grid = Array.from({ length: 48 }, () =>
+    Array.from({ length: 7 }, () => ({ type: 'vide' }))
+  );
+  for (const c of model.creneauxOccupes()) {
+    const jIdx = JOURS_SEMAINE.indexOf(c.jour);
+    if (jIdx < 0 || c.slot < 0 || c.slot >= 48) continue;
+    grid[c.slot][jIdx] = isDom
+      ? { type: 'beneficiaire', profession: c.service || c.valeur, nom: c.personne || '' }
+      : { type: 'intervenant', nom: c.service || c.valeur, adresse: c.personne || '' };
+  }
+  return grid;
+}
 
 function toSafeSlug(text) {
   return String(text ?? 'export')

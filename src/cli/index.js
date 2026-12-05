@@ -1,9 +1,15 @@
 #!/usr/bin/env node
+/**
+ * Point d'entrée de la CLI Adom.
+ * Gère la boucle du menu principal (7 entrées) et la capture globale des erreurs.
+ */
 import * as p from '@clack/prompts';
 import { api } from './api.js';
 import {
   screenConflicts,
   screenConsult,
+  screenExport,
+  screenImport,
   screenStats,
   screenWorkspace,
 } from './screens.js';
@@ -14,12 +20,13 @@ import {
   PALETTE,
   paint,
   renderBanner,
-  renderBreadcrumb,
   renderCard,
-  renderShortcutBar,
   renderWorkspaceStrip,
 } from './ui.js';
 
+/**
+ * Construit les entrées du menu principal avec les compteurs à jour.
+ */
 function buildMainMenuOptions(summary) {
   const sym = getSymbols();
   const fileHint = `${summary.total} fichier${summary.total > 1 ? 's' : ''}${
@@ -44,22 +51,6 @@ function buildMainMenuOptions(summary) {
   ];
 }
 
-async function openPendingScreen(label) {
-  clearScreen();
-  console.log(renderBreadcrumb(['Accueil', label]));
-  console.log('');
-  console.log(
-    renderCard(label, [paint.muted('Cet écran sera connecté prochainement.')], {
-      accent: PALETTE.lavender,
-    })
-  );
-  console.log('');
-  await p.select({
-    message: 'Navigation',
-    options: [{ value: 'back', label: 'Retour au menu principal' }],
-  });
-}
-
 async function main() {
   await api.initWorkspace('./data');
   let running = true;
@@ -76,14 +67,6 @@ async function main() {
         renderCard('Espace de travail', [renderWorkspaceStrip(summary)], {
           accent: PALETTE.cyan,
         })
-      );
-      console.log('');
-      console.log(
-        renderShortcutBar([
-          ['↑↓', 'Naviguer'],
-          ['⏎', 'Valider'],
-          ['Ctrl+C', 'Quitter'],
-        ])
       );
       console.log('');
 
@@ -105,9 +88,10 @@ async function main() {
         await screenStats();
       } else if (choice === 'conflicts') {
         await screenConflicts();
-      } else {
-        const selected = options.find((item) => item.value === choice);
-        await openPendingScreen(selected ? selected.label : 'Accueil');
+      } else if (choice === 'export') {
+        await screenExport();
+      } else if (choice === 'import') {
+        await screenImport();
       }
     } catch (err) {
       console.log('');

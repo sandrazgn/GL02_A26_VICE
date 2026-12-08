@@ -1,4 +1,4 @@
-import { NOM_REGEX, PROFESSION_REGEX, ADRESSE_REGEX, JOUR_REGEX, NB_JOURS, NB_SLOTS, parseCellule } from "./grammar.js";
+import { NOM_REGEX, PROFESSION_REGEX, ADRESSE_REGEX, JOUR_REGEX, NB_JOURS, NB_SLOTS, JOURS, parseCellule } from "./grammar.js";
 
 const SBL = {
   dieses: "###",
@@ -9,6 +9,24 @@ const SBL = {
 };
 
 const SEPARATOR = /(\r\n|\n|;|### | -- )/;
+
+/** French label of a symbol expected by the grammar, for error messages. */
+const SBL_ATTENDU = {
+  [SBL.dieses]: "« ### » en début d’en-tête",
+  [SBL.tirets]: "« -- » entre le nom et l’adresse ou la profession",
+  [SBL.crlf]: "fin de ligne",
+  [SBL.eof]: "fin de fichier",
+};
+
+/**
+ * French description of a token found in the file, for error messages.
+ * @param {string | undefined} tok
+ */
+function decrire(tok) {
+  if (tok === SBL.crlf) return "fin de ligne";
+  if (tok === SBL.eof) return "fin de fichier";
+  return `« ${tok.trim()} »`;
+}
 
 /**
  * Tokenize raw PLA file content into a list of tokens.
@@ -73,7 +91,7 @@ function newScanner(tokens, lineIndexes, { showParsedSymbols = false } = {}) {
     if (s === next()) {
       return true;
     }
-    errMsg(`symbol ${s} doesn't match`);
+    errMsg(`${SBL_ATTENDU[s]} attendu, ${decrire(tokens[index - 1])} trouvé`);
     return false;
   }
 
@@ -109,7 +127,7 @@ export function parseGrid(data, { showTokenize = false, showParsedSymbols = fals
     if (matched) {
       return matched[0];
     }
-    scanner.errMsg("Invalid nom");
+    scanner.errMsg(`Nom invalide : ${decrire(curS)}`);
     return curS;
   };
 
@@ -124,7 +142,7 @@ export function parseGrid(data, { showTokenize = false, showParsedSymbols = fals
     if (curS && curS.match(PROFESSION_REGEX)) {
       return { nom, type: "intervenant", profession: curS };
     }
-    scanner.errMsg("Invalid entete adresse or profession");
+    scanner.errMsg(`En-tête : ${decrire(curS)} n’est ni une adresse (ex. « 55 bis, rue Pinel, 99117 Tiloint ») ni une profession`);
     return { nom, type: null };
   };
 
@@ -134,27 +152,27 @@ export function parseGrid(data, { showTokenize = false, showParsedSymbols = fals
     if (matched) {
       return matched[0];
     }
-    scanner.errMsg("Invalid jour");
+    scanner.errMsg(`Jour invalide : ${decrire(curS)}`);
     return curS;
   };
 
   const parseSemaine = () => Array.from({ length: NB_JOURS }, () => parseJour());
 
-  const parseCreneau = () => {
+  const parseCreneau = (col) => {
     if (scanner.check(SBL.vide)) {
       scanner.next();
       return { type: "vide" };
     }
 
     if (scanner.check(SBL.crlf) || scanner.check(SBL.eof)) {
-      scanner.errMsg("Missing creneau before end of line or end of file");
+      scanner.errMsg(`Colonne ${col + 1} (${JOURS[col]}) : créneau manquant`);
       return { type: "missing" };
     }
 
     const curS = scanner.next();
     const creneau = parseCellule(curS);
     if (creneau.type === "invalid") {
-      scanner.errMsg(`Invalid creneau: ${curS}`);
+      scanner.errMsg(`Colonne ${col + 1} (${JOURS[col]}) : créneau invalide ${decrire(curS)} (attendu « vide », « Profession (Nom) » ou « Nom (adresse) »)`);
     }
     return creneau;
   };
@@ -163,14 +181,18 @@ export function parseGrid(data, { showTokenize = false, showParsedSymbols = fals
     const creneaux = [];
     for (let i = 0; i < NB_JOURS; i++) {
       if (scanner.check(SBL.crlf) || scanner.check(SBL.eof)) {
-        scanner.errMsg(`Incomplete ligne_creneau: expected ${NB_JOURS} creneaux, got ${i}`);
+        scanner.errMsg(`${i} colonne${i > 1 ? "s" : ""} au lieu de ${NB_JOURS}`);
         break;
       }
-      creneaux.push(parseCreneau());
+      creneaux.push(parseCreneau(i));
     }
+    const extras = [];
     while (!scanner.check(SBL.eof) && !scanner.check(SBL.crlf)) {
-      const extra = scanner.next();
-      scanner.errMsg(`Unexpected token in ligne_creneau: ${extra}`);
+      extras.push(decrire(scanner.next()));
+    }
+    if (extras.length) {
+      const valeurs = extras.length > 1 ? "valeurs en trop" : "valeur en trop";
+      scanner.errMsg(`${NB_JOURS + extras.length} colonnes au lieu de ${NB_JOURS} (${valeurs} : ${extras.join(", ")})`);
     }
     return creneaux;
   };
@@ -179,7 +201,7 @@ export function parseGrid(data, { showTokenize = false, showParsedSymbols = fals
     const lignes = [];
     for (let i = 0; i < NB_SLOTS; i++) {
       if (scanner.check(SBL.eof)) {
-        scanner.errMsg(`Incomplete planning: expected ${NB_SLOTS} lines, got ${i}`);
+        scanner.errMsg(`Planning incomplet : ${i} ligne${i > 1 ? "s" : ""} de créneaux au lieu de ${NB_SLOTS}`);
         break;
       }
       lignes.push(parseLigneCreneau());

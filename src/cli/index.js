@@ -1,7 +1,18 @@
 #!/usr/bin/env node
+/**
+ * Point d'entrée de la CLI Adom.
+ * Gère la boucle du menu principal (7 entrées) et la capture globale des erreurs.
+ */
 import * as p from '@clack/prompts';
 import { api } from './api.js';
-import { screenConsult, screenWorkspace } from './screens.js';
+import {
+  screenConflicts,
+  screenConsult,
+  screenExport,
+  screenImport,
+  screenStats,
+  screenWorkspace,
+} from './screens.js';
 import {
   clearScreen,
   formatError,
@@ -9,12 +20,13 @@ import {
   PALETTE,
   paint,
   renderBanner,
-  renderBreadcrumb,
   renderCard,
-  renderShortcutBar,
   renderWorkspaceStrip,
 } from './ui.js';
 
+/**
+ * Construit les entrées du menu principal avec les compteurs à jour.
+ */
 function buildMainMenuOptions(summary) {
   const sym = getSymbols();
   const fileHint = `${summary.total} fichier${summary.total > 1 ? 's' : ''}${
@@ -23,31 +35,20 @@ function buildMainMenuOptions(summary) {
       : ''
   }`;
 
+  const conflictHint =
+    summary.conflits > 0
+      ? paint.gold(`${sym.dot} ${summary.conflits} détecté${summary.conflits > 1 ? 's' : ''}`)
+      : paint.mint('Aucun conflit');
+
   return [
     { value: 'workspace', label: 'Mes plannings', hint: fileHint },
     { value: 'consult', label: 'Consulter un planning', hint: 'Grille hebdo interactive' },
     { value: 'stats', label: 'Statistiques d’un domicile', hint: 'Histogramme et exports' },
-    { value: 'conflicts', label: 'Détecter les conflits', hint: 'Analyse croisée' },
+    { value: 'conflicts', label: 'Détecter les conflits', hint: conflictHint },
     { value: 'export', label: 'Exporter en iCalendar', hint: 'Format .ics' },
     { value: 'import', label: 'Importer un iCalendar', hint: 'Mise à jour automatique' },
     { value: 'quit', label: 'Quitter' },
   ];
-}
-
-async function openPendingScreen(label) {
-  clearScreen();
-  console.log(renderBreadcrumb(['Accueil', label]));
-  console.log('');
-  console.log(
-    renderCard(label, [paint.muted('Cet écran sera connecté prochainement.')], {
-      accent: PALETTE.lavender,
-    })
-  );
-  console.log('');
-  await p.select({
-    message: 'Navigation',
-    options: [{ value: 'back', label: 'Retour au menu principal' }],
-  });
 }
 
 async function main() {
@@ -68,14 +69,6 @@ async function main() {
         })
       );
       console.log('');
-      console.log(
-        renderShortcutBar([
-          ['↑↓', 'Naviguer'],
-          ['⏎', 'Valider'],
-          ['Ctrl+C', 'Quitter'],
-        ])
-      );
-      console.log('');
 
       const choice = await p.select({
         message: 'Que souhaitez-vous faire ?',
@@ -91,9 +84,14 @@ async function main() {
         await screenWorkspace();
       } else if (choice === 'consult') {
         await screenConsult();
-      } else {
-        const selected = options.find((item) => item.value === choice);
-        await openPendingScreen(selected ? selected.label : 'Accueil');
+      } else if (choice === 'stats') {
+        await screenStats();
+      } else if (choice === 'conflicts') {
+        await screenConflicts();
+      } else if (choice === 'export') {
+        await screenExport();
+      } else if (choice === 'import') {
+        await screenImport();
       }
     } catch (err) {
       console.log('');

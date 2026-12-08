@@ -1,3 +1,7 @@
+/**
+ * Couche visuelle de la CLI : thème Aurora Boréale, compatibilité NO_COLOR / ADOM_ASCII,
+ * composants purs d'affichage, sélecteur filtrable temps réel et grille 7×48 interactive.
+ */
 import readline from 'node:readline';
 import * as p from '@clack/prompts';
 import Table from 'cli-table3';
@@ -149,13 +153,15 @@ export function renderBanner({ dir } = {}) {
   return merged.join('\n');
 }
 
-export function renderBreadcrumb(segments) {
+export function renderBreadcrumb(segments, { showCancelHint = false } = {}) {
   const sym = getSymbols();
   const styled = segments.map((seg, i) =>
     i === segments.length - 1 ? bold(paint.cyan(seg)) : paint.lavender(seg)
   );
   const sep = ` ${paint.muted(sym.crumb)} `;
-  return styled.join(sep);
+  const line = styled.join(sep);
+  if (!showCancelHint) return line;
+  return `${line}\n${paint.muted('Ctrl+C : annuler et revenir')}`;
 }
 
 export function renderCard(title, lines, { accent = PALETTE.cyan, minWidth = 58 } = {}) {
@@ -205,31 +211,85 @@ export function renderWorkspaceStrip(summary) {
     paint.mint(`${summary.valides} valide${summary.valides > 1 ? 's' : ''} ${sym.ok}`),
     summary.erreurs > 0
       ? paint.coral(`${summary.erreurs} erreur${summary.erreurs > 1 ? 's' : ''} ${sym.err}`)
-      : paint.muted(`0 erreur`),
-    paint.cyan(`${summary.total} fichier${summary.total > 1 ? 's' : ''}`),
+      : paint.muted('0 erreur'),
+    typeof summary.conflits === 'number'
+      ? summary.conflits > 0
+        ? paint.gold(`${sym.dot} ${summary.conflits} alerte${summary.conflits > 1 ? 's' : ''}/conflit${summary.conflits > 1 ? 's' : ''}`)
+        : paint.mint(`${sym.dot} Aucun conflit`)
+      : paint.cyan(`${summary.total} fichier${summary.total > 1 ? 's' : ''}`),
   ];
   return parts.join(`  ${paint.muted(sym.sep)}  `);
 }
 
-export function renderTable(headers, rows) {
+/**
+ * Affiche l'histogramme en blocs par jour avec le détail des intervenants distincts (SPEC 4).
+ */
+export function renderHistogram(parJour, { maxWidth = 18 } = {}) {
+  const sym = getSymbols();
+  const rows = parJour ?? [];
+  const maxVal = Math.max(1, ...rows.map((j) => j.nbInterventions ?? 0));
+
+  return rows
+    .map((j, idx) => {
+      const nb = j.nbInterventions ?? 0;
+      const barLen = nb === 0 ? 0 : Math.max(1, Math.round((nb / maxVal) * maxWidth));
+      const color = idx % 2 === 0 ? PALETTE.cyan : PALETTE.mint;
+      const dayName = `${j.jour.charAt(0).toUpperCase()}${j.jour.slice(1)}`.padEnd(9);
+      const bar = barLen > 0
+        ? hexColor(color, sym.block.repeat(barLen)) + ' '.repeat(maxWidth - barLen)
+        : paint.muted(sym.h.repeat(1) + ' '.repeat(maxWidth - 1));
+      const count = bold(String(nb).padStart(2));
+      const names = (j.intervenants ?? []).join(', ');
+      const intCount = j.nbIntervenants ?? 0;
+      const detail = intCount > 0
+        ? `${paint.lavender(`${intCount} interv.`)} ${paint.muted(`(${names})`)}`
+        : paint.muted('aucun intervenant');
+      return `${bold(paint.lavender(dayName))} ${bar}  ${count}  ${paint.muted(sym.sep)} ${detail}`;
+    })
+    .join('\n');
+}
+
+export function renderConflictBadge(regle) {
+  const sym = getSymbols();
+  switch (regle) {
+    case 'DOUBLE_AFFECTATION_INTERVENANT':
+      return paint.coral(`${sym.dot} Double affect. interv.`);
+    case 'DOUBLE_AFFECTATION_DOMICILE':
+      return paint.coral(`${sym.dot} Double affect. domicile`);
+    case 'CONFLIT_INTERNE':
+      return paint.coral(`${sym.dot} Conflit interne`);
+    case 'INCOHERENCE_DOM_INT':
+      return paint.gold(`${sym.dot} Incohérence dom → int`);
+    case 'INCOHERENCE_INT_DOM':
+      return paint.gold(`${sym.dot} Incohérence int → dom`);
+    case 'PERSONNE_INTROUVABLE':
+      return paint.lavender(`${sym.dot} Planning manquant`);
+    default:
+      return paint.gold(`${sym.dot} ${regle || 'Conflit'}`);
+  }
+}
+
+export function renderTable(headers, rows, { colWidths, wordWrap = false } = {}) {
   const ascii = isAsciiMode();
   const chars = ascii
     ? {
-        top: '-', 'top-mid': '+', 'top-left': '+', 'top-right': '+',
-        bottom: '-', 'bottom-mid': '+', 'bottom-left': '+', 'bottom-right': '+',
-        left: '|', 'left-mid': '+', mid: '-', 'mid-mid': '+',
-        right: '|', 'right-mid': '+', middle: '|',
-      }
+      top: '-', 'top-mid': '+', 'top-left': '+', 'top-right': '+',
+      bottom: '-', 'bottom-mid': '+', 'bottom-left': '+', 'bottom-right': '+',
+      left: '|', 'left-mid': '+', mid: '-', 'mid-mid': '+',
+      right: '|', 'right-mid': '+', middle: '|',
+    }
     : {
-        top: '─', 'top-mid': '┬', 'top-left': '╭', 'top-right': '╮',
-        bottom: '─', 'bottom-mid': '┴', 'bottom-left': '╰', 'bottom-right': '╯',
-        left: '│', 'left-mid': '├', mid: '─', 'mid-mid': '┼',
-        right: '│', 'right-mid': '┤', middle: '│',
-      };
+      top: '─', 'top-mid': '┬', 'top-left': '╭', 'top-right': '╮',
+      bottom: '─', 'bottom-mid': '┴', 'bottom-left': '╰', 'bottom-right': '╯',
+      left: '│', 'left-mid': '├', mid: '─', 'mid-mid': '┼',
+      right: '│', 'right-mid': '┤', middle: '│',
+    };
 
   const table = new Table({
     head: headers.map((h) => bold(paint.cyan(h))),
     chars,
+    ...(colWidths ? { colWidths } : {}),
+    wordWrap,
     style: {
       head: [],
       border: isNoColor() ? [] : ['grey'],
@@ -469,6 +529,9 @@ function collectLegend(grille) {
   return map;
 }
 
+/**
+ * Construit une vue texte de la grille hebdomadaire (fenêtre glissante sur les 48 créneaux).
+ */
 export function renderGridFrame(planning, {
   startSlot = 14,
   windowSize = 20,

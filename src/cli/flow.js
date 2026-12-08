@@ -1,3 +1,7 @@
+/**
+ * Flux commun factorisé utilisé par Consulter, Statistiques et Exporter :
+ * sélection filtrable du nom → confirmation → choix de la période → confirmation.
+ */
 import * as p from '@clack/prompts';
 import { api } from './api.js';
 import {
@@ -63,7 +67,7 @@ export async function pickOwner({ type, breadcrumb, emptyMessage }) {
     if (isCancelled(selected)) return null;
 
     clearScreen();
-    console.log(renderBreadcrumb([...breadcrumb, selected.nom]));
+    console.log(renderBreadcrumb([...breadcrumb, selected.nom], { showCancelHint: true }));
     console.log('');
     const confirmed = await askConfirm(`Confirmer la sélection de « ${selected.nom} » ?`);
     if (confirmed === true) return selected;
@@ -76,7 +80,7 @@ export async function pickOwner({ type, breadcrumb, emptyMessage }) {
 export async function pickPeriod(owner, { breadcrumb }) {
   while (true) {
     clearScreen();
-    console.log(renderBreadcrumb([...breadcrumb, owner.nom]));
+    console.log(renderBreadcrumb([...breadcrumb, owner.nom], { showCancelHint: true }));
     console.log('');
 
     const periodId = await p.select({

@@ -52,7 +52,6 @@ npm install
 | `vega` & `vega-lite` | Compilation et rendu SVG des graphiques (barres empilées, donut, grille hebdomadaire) |
 | `ical-generator` | Génération de fichiers iCalendar conformes RFC 5545 (`.ics`) |
 | `node-ical` | Lecture et parsing de fichiers iCalendar (`.ics`) |
-| `@caporal/core` & `colors` | Présents dans le socle initial du projet |
 
 Les tests utilisent le runner intégré **`node:test`** et **`node:assert/strict`** (aucune dépendance de test externe).
 

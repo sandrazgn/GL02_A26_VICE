@@ -20,7 +20,7 @@
   "type": "module",
   "main": "src/cli/index.js",
   "engines": {
-    "node": "26.13.1"
+    "node": ">=20.0.0"
   },
   "imports": {
     "#formats/pla": "./src/formats/pla/index.js",
